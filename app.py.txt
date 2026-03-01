@@ -1,0 +1,89 @@
+import streamlit as st
+import requests
+import pandas as pd
+import re
+import csv
+
+# Функция для извлечения app_id из ссылки
+def extract_app_id(url):
+    match = re.search(r'\/id(\d+)', url)
+    if match:
+        return match.group(1)
+    else:
+        return url
+
+# Функция для получения отзывов из App Store
+def fetch_reviews(app_id, limit=1000):
+    url = f'https://apps.apple.com/us/app/id{app_id}?ls=1'
+    reviews = []
+    
+    # Стартовая страница для парсинга
+    page = 1
+    while len(reviews) < limit:
+        response = requests.get(f'https://itunes.apple.com/rss/customerreviews/id={app_id}/sortBy=mostRecent/page={page}/json')
+        data = response.json()
+        
+        # Проверяем, есть ли отзывы на текущей странице
+        if 'entry' not in data['feed']:
+            break
+        
+        for entry in data['feed']['entry']:
+            review = {
+                'date': entry['updated']['label'],
+                'rating': entry['im:rating']['label'],
+                'title': entry.get('title', {}).get('label', ''),
+                'review': entry.get('content', {}).get('label', ''),
+                'author': entry['author']['name']['label'],
+            }
+            reviews.append(review)
+        
+        page += 1
+        
+        # Если собрали нужное количество отзывов
+        if len(reviews) >= limit:
+            break
+    
+    return reviews[:limit]
+
+# Функция для сохранения отзывов в CSV
+def save_to_csv(reviews):
+    df = pd.DataFrame(reviews)
+    csv_path = "/tmp/reviews.csv"
+    df.to_csv(csv_path, index=False, quoting=csv.QUOTE_MINIMAL)
+    return csv_path
+
+# Streamlit интерфейс
+st.title('Web Scraper для отзывов из App Store')
+
+# Ввод app_id или ссылки
+app_id_input = st.text_input("Введите App ID или ссылку на приложение:")
+
+# Лимит для сбора отзывов
+limit_input = st.slider("Выберите лимит отзывов", min_value=1, max_value=1000, value=100)
+
+# Кнопка для сбора отзывов
+if st.button('Собрать отзывы'):
+    if app_id_input:
+        # Извлекаем app_id, если это ссылка
+        if 'http' in app_id_input:
+            app_id_input = extract_app_id(app_id_input)
+        
+        with st.spinner('Сбор отзывов...'):
+            reviews = fetch_reviews(app_id_input, limit_input)
+        
+        if reviews:
+            st.write(f"Собрано {len(reviews)} отзывов!")
+            st.dataframe(reviews)  # Отобразить таблицу с отзывами
+            
+            # Кнопка для скачивания CSV
+            csv_path = save_to_csv(reviews)
+            st.download_button(
+                label="Скачать CSV",
+                data=open(csv_path, 'rb').read(),
+                file_name="reviews.csv",
+                mime="text/csv"
+            )
+        else:
+            st.error("Отзывы не найдены. Проверьте правильность введенного App ID или ссылки.")
+    else:
+        st.warning("Пожалуйста, введите App ID или ссылку на приложение.")
